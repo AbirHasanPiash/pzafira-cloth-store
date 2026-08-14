@@ -6,6 +6,11 @@ from cloudinary.models import CloudinaryField
 class Category(models.Model):
     name = models.CharField(max_length=100, unique=True)
 
+    class Meta:
+        # Paginating an unordered queryset lets rows repeat or vanish
+        # between pages.
+        ordering = ['name']
+
     def __str__(self):
         return self.name
 
@@ -14,6 +19,9 @@ class Brand(models.Model):
     name = models.CharField(max_length=100, unique=True)
     logo = CloudinaryField('brands', blank=True, null=True)
 
+    class Meta:
+        ordering = ['name']
+
     def __str__(self):
         return self.name
 
@@ -21,12 +29,18 @@ class Brand(models.Model):
 class Color(models.Model):
     name = models.CharField(max_length=50, unique=True)
 
+    class Meta:
+        ordering = ['name']
+
     def __str__(self):
         return self.name
 
 
 class Size(models.Model):
     name = models.CharField(max_length=50, unique=True)
+
+    class Meta:
+        ordering = ['name']
 
     def __str__(self):
         return self.name
@@ -64,6 +78,7 @@ class ProductVariant(models.Model):
     sku = models.CharField(max_length=100, unique=True, blank=True, null=True)
 
     class Meta:
+        ordering = ['id']
         unique_together = ('product', 'color', 'size')
         verbose_name = 'Product Variant'
         verbose_name_plural = 'Product Variants'

@@ -8,4 +8,6 @@ class ReviewSerializer(serializers.ModelSerializer):
     class Meta:
         model = Review
         fields = ['id', 'product', 'user', 'user_id', 'rating', 'comment', 'created_at', 'updated_at']
-        read_only_fields = ['user', 'user_id', 'created_at', 'updated_at']
+        # `product` comes from the nested route, never the body: leaving it
+        # writable made it a required field that the view then overrode anyway.
+        read_only_fields = ['product', 'user', 'user_id', 'created_at', 'updated_at']

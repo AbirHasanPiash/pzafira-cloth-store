@@ -1,3 +1,5 @@
+import logging
+
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework import status
@@ -11,11 +13,18 @@ from datetime import date
 from django.http import JsonResponse
 from .models import TemporaryAddress
 
+logger = logging.getLogger(__name__)
+
+
+def get_gateway():
+    """Build the SSLCommerz client from settings rather than inline literals."""
+    return SSLCOMMERZ(settings.SSLCOMMERZ)
+
 
 def extract_cart_id_from_tran_id(tran_id):
     try:
         return int(tran_id.replace("transectionId", "")[:-8])
-    except:
+    except (AttributeError, TypeError, ValueError):
         return None
 
 
@@ -41,16 +50,10 @@ def initiate_payment(request):
         }
     )
 
-    if user.phone == None:
+    if user.phone is None:
         user.phone = "01234567891"
 
-    ssl_settings = {
-        'store_id': 'pzafi6810e1dc1b643',
-        'store_pass': 'pzafi6810e1dc1b643@ssl',
-        'issandbox': True
-    }
-
-    sslcz = SSLCOMMERZ(ssl_settings)
+    sslcz = get_gateway()
 
     post_body = {
         'total_amount': amount,
@@ -87,6 +90,13 @@ def initiate_payment(request):
 
 @api_view(['POST'])
 def payment_success(request):
+    # This endpoint is unauthenticated by necessity — the gateway calls it, not
+    # the shopper — so the signature is the only proof the callback is genuine.
+    # Without it anyone who can guess a transaction id can mint a paid order.
+    if not get_gateway().hash_validate_ipn(request.data):
+        logger.warning("Rejected payment callback with an invalid signature.")
+        return Response({"error": "Invalid payment signature."}, status=status.HTTP_400_BAD_REQUEST)
+
     tran_id = request.data.get("tran_id")  # get transaction ID from SSLCOMMERZ
 
     # Extract cart_id from tran_id

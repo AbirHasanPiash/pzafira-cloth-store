@@ -38,5 +38,9 @@ class User(AbstractBaseUser, PermissionsMixin):
     USERNAME_FIELD = 'email'
     REQUIRED_FIELDS = ['first_name', 'last_name']
 
+    class Meta:
+        # Keeps the paginated admin user list stable between pages.
+        ordering = ['id']
+
     def __str__(self):
         return f"{self.first_name} {self.last_name}".title()

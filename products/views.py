@@ -158,13 +158,13 @@ class ProductImageViewSet(viewsets.ModelViewSet):
     def perform_create(self, serializer):
         if getattr(self, 'swagger_fake_view', False):
             return
-        product = Product.objects.get(pk=self.kwargs['detail_product_pk'])
+        product = get_object_or_404(Product, pk=self.kwargs['detail_product_pk'])
         serializer.save(product=product)
 
     def perform_update(self, serializer):
         if getattr(self, 'swagger_fake_view', False):
             return
-        product = Product.objects.get(pk=self.kwargs['detail_product_pk'])
+        product = get_object_or_404(Product, pk=self.kwargs['detail_product_pk'])
         if self.request.data.get('is_primary') == 'true':
             ProductImage.objects.filter(product=product, is_primary=True).update(is_primary=False)
         serializer.save(product=product)
@@ -183,8 +183,10 @@ class ProductVariantViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         if getattr(self, 'swagger_fake_view', False):
-            return
-        return ProductVariant.objects.filter(product_id=self.kwargs['detail_product_pk'])
+            return ProductVariant.objects.none()
+        return ProductVariant.objects.select_related('color', 'size').filter(
+            product_id=self.kwargs['detail_product_pk']
+        )
 
     def perform_create(self, serializer):
         if getattr(self, 'swagger_fake_view', False):

@@ -1,6 +1,7 @@
 from rest_framework.decorators import action
 from rest_framework.response import Response
 from rest_framework import status, permissions, viewsets
+from rest_framework.exceptions import PermissionDenied
 from django.db import transaction
 from cart.models import Cart, CartItem
 from .models import Order, OrderItem
@@ -57,17 +58,17 @@ class OrderViewSet(viewsets.ModelViewSet):
 
     def update(self, request, *args, **kwargs):
         if not request.user.is_staff:
-            raise permissions.PermissionDenied("You are not allowed to update an order after checkout.")
+            raise PermissionDenied("You are not allowed to update an order after checkout.")
         return super().update(request, *args, **kwargs)
 
     def partial_update(self, request, *args, **kwargs):
         if not request.user.is_staff:
-            raise permissions.PermissionDenied("You are not allowed to update an order after checkout.")
+            raise PermissionDenied("You are not allowed to update an order after checkout.")
         return super().partial_update(request, *args, **kwargs)
 
     def destroy(self, request, *args, **kwargs):
         if not request.user.is_staff:
-            raise permissions.PermissionDenied("Only admins can delete orders.")
+            raise PermissionDenied("Only admins can delete orders.")
         return super().destroy(request, *args, **kwargs)
 
     @action(detail=False, methods=['post'])
@@ -82,13 +83,27 @@ class OrderViewSet(viewsets.ModelViewSet):
         if not cart:
             return Response({'error': 'Cart not found.'}, status=status.HTTP_400_BAD_REQUEST)
 
-        # Load cart items with related variant data
-        items = CartItem.objects.select_related(
-            'variant', 'variant__color', 'variant__size', 'variant__product'
-        ).select_for_update().filter(cart=cart)
+        # Load cart items with related variant data, locking the rows so a
+        # concurrent checkout cannot sell the same units twice.
+        items = list(
+            CartItem.objects.select_related(
+                'variant', 'variant__color', 'variant__size', 'variant__product'
+            ).select_for_update().filter(cart=cart)
+        )
 
-        if not items.exists():
+        if not items:
             return Response({'error': 'Cart is empty.'}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Validate the whole cart before writing anything. Returning a Response
+        # is not an exception, so a mid-loop bail-out would still commit the
+        # order created above — leaving a zero-total order marked 'paid', an
+        # un-emptied cart and a confirmation email for a purchase that failed.
+        for item in items:
+            variant = item.variant
+            if item.quantity > variant.stock:
+                return Response({
+                    'error': f"Not enough stock for {variant}. Available: {variant.stock}"
+                }, status=status.HTTP_400_BAD_REQUEST)
 
         # Create order
         order = Order.objects.create(user=user, total_price=0, payment_status='paid', status='processing', tran_id=tran_id, shipping_address=shipping_address)
@@ -99,11 +114,6 @@ class OrderViewSet(viewsets.ModelViewSet):
         # Process cart items and create order items
         for item in items:
             variant = item.variant
-
-            if item.quantity > variant.stock:
-                return Response({
-                    'error': f"Not enough stock for {variant}. Available: {variant.stock}"
-                }, status=status.HTTP_400_BAD_REQUEST)
 
             order_items.append(OrderItem(
                 order=order,
@@ -124,7 +134,7 @@ class OrderViewSet(viewsets.ModelViewSet):
         order.save()
 
         # Clear cart
-        items.delete()
+        CartItem.objects.filter(pk__in=[item.pk for item in items]).delete()
 
         serializer = OrderSerializer(order)
         return Response(serializer.data, status=status.HTTP_201_CREATED)

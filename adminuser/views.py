@@ -1,7 +1,7 @@
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework.permissions import IsAdminUser
-from django.utils.timezone import now, timedelta
+from django.utils.timezone import localtime, now, timedelta
 from django.db.models import Count, Sum, DecimalField
 from decimal import Decimal
 from users.models import User
@@ -31,6 +31,10 @@ class AdminDashboardView(APIView):
         today = now()
         last_week = today - timedelta(days=7)
         last_30_days = today - timedelta(days=30)
+        # Month boundaries have to be local midnight. Truncating the UTC value
+        # instead kept the current time of day and dropped every order placed
+        # earlier on the first of the month.
+        month_start = localtime(today).replace(hour=0, minute=0, second=0, microsecond=0)
 
         # Orders
         weekly_orders_count = Order.objects.filter(created_at__gte=last_week).count()
@@ -47,7 +51,7 @@ class AdminDashboardView(APIView):
         ).order_by('-total_purchased')[:5]
 
         # Monthly sales (this and previous month)
-        this_month = today.replace(day=1)
+        this_month = month_start.replace(day=1)
         last_month = (this_month - timedelta(days=1)).replace(day=1)
 
         sales_this_month = Order.objects.filter(created_at__gte=this_month).aggregate(
@@ -73,8 +77,10 @@ class AdminDashboardView(APIView):
 
 # ✅ 1. Daily Orders - Current Month
 class DailyOrdersCurrentMonth(APIView):
+    permission_classes = [IsAdminUser]
+
     def get(self, request):
-        start = now().replace(day=1)
+        start = localtime(now()).replace(day=1).date()
         orders = (
             Order.objects.filter(created_at__date__gte=start, payment_status='paid')
             .annotate(day=TruncDay('created_at'))
@@ -86,8 +92,10 @@ class DailyOrdersCurrentMonth(APIView):
 
 # ✅ 2. Monthly Orders - Last 12 Months
 class MonthlyOrdersLast12(APIView):
+    permission_classes = [IsAdminUser]
+
     def get(self, request):
-        start = now() - timedelta(days=365)
+        start = (localtime(now()) - timedelta(days=365)).date()
         orders = (
             Order.objects.filter(created_at__date__gte=start, payment_status='paid')
             .annotate(month=TruncMonth('created_at'))
@@ -99,8 +107,10 @@ class MonthlyOrdersLast12(APIView):
 
 # ✅ 3. Daily Sales - Current Month
 class DailySalesCurrentMonth(APIView):
+    permission_classes = [IsAdminUser]
+
     def get(self, request):
-        start = now().replace(day=1)
+        start = localtime(now()).replace(day=1).date()
         sales = (
             Order.objects.filter(created_at__date__gte=start, payment_status='paid')
             .annotate(day=TruncDay('created_at'))
@@ -112,8 +122,10 @@ class DailySalesCurrentMonth(APIView):
 
 # ✅ 4. Monthly Sales - Last 12 Months
 class MonthlySalesLast12(APIView):
+    permission_classes = [IsAdminUser]
+
     def get(self, request):
-        start = now() - timedelta(days=365)
+        start = (localtime(now()) - timedelta(days=365)).date()
         sales = (
             Order.objects.filter(created_at__date__gte=start, payment_status='paid')
             .annotate(month=TruncMonth('created_at'))

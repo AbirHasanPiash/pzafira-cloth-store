@@ -21,4 +21,4 @@ class Review(models.Model):
         ordering = ['-created_at']
 
     def __str__(self):
-        return f'{self.product.name} - {self.user.username} ({self.rating})'
+        return f'{self.product.name} - {self.user.email} ({self.rating})'

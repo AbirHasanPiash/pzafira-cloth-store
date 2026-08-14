@@ -16,7 +16,9 @@ class CustomUserSerializer(UserSerializer):
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
-    profile_picture = serializers.ImageField()
+    # Optional, otherwise a PUT that only edits the name is rejected for not
+    # re-uploading an avatar.
+    profile_picture = serializers.ImageField(required=False, allow_null=True)
     class Meta:
         model = User
         fields = ['email', 'first_name', 'last_name', 'phone', 'profile_picture']

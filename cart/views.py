@@ -1,4 +1,5 @@
 from rest_framework import viewsets, permissions, serializers, status
+from rest_framework.exceptions import PermissionDenied
 from django.shortcuts import get_object_or_404
 from rest_framework.decorators import action
 from rest_framework.response import Response
@@ -60,11 +61,11 @@ class CartItemViewSet(viewsets.ModelViewSet):
         Users can only see their own cart items.
         Admins can see only their own cart items too (for security).
         """
+        if getattr(self, 'swagger_fake_view', False):
+            return CartItem.objects.none()
         queryset = CartItem.objects.select_related(
             'cart', 'variant', 'variant__product', 'variant__color', 'variant__size'
         )
-        if getattr(self, 'swagger_fake_view', False):
-            return Cart.objects.none()
         return queryset.filter(cart__user=self.request.user)
 
     def perform_create(self, serializer):
@@ -83,6 +84,10 @@ class CartItemViewSet(viewsets.ModelViewSet):
                 )
             existing_item.quantity = new_quantity
             existing_item.save()
+            # Hand the merged row back to the serializer, otherwise the response
+            # is rendered from validated_data and reports the delta, not the
+            # stored quantity — and carries no id for the client to update.
+            serializer.instance = existing_item
         else:
             if quantity > variant.stock:
                 raise serializers.ValidationError(
@@ -94,7 +99,7 @@ class CartItemViewSet(viewsets.ModelViewSet):
     def perform_update(self, serializer):
         instance = serializer.instance
         if instance.cart.user != self.request.user:
-            raise permissions.PermissionDenied('You do not have permission to edit this cart item.')
+            raise PermissionDenied('You do not have permission to edit this cart item.')
 
         new_variant = serializer.validated_data.get('variant', instance.variant)
         new_quantity = serializer.validated_data.get('quantity', instance.quantity)
@@ -107,6 +112,6 @@ class CartItemViewSet(viewsets.ModelViewSet):
 
     def perform_destroy(self, instance):
         if instance.cart.user != self.request.user:
-            raise permissions.PermissionDenied('You do not have permission to delete this cart item.')
+            raise PermissionDenied('You do not have permission to delete this cart item.')
         instance.delete()
 
