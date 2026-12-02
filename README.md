@@ -21,7 +21,7 @@ Built with Django 5.2 and Django REST Framework, deployed serverless on Vercel.
 
 ## Overview
 
-PZAFIRA is the service layer behind a South Asian fashion storefront. It owns every piece of state and every business rule the shop depends on: the product catalogue and its colour/size variant matrix, per-user carts, a transactional checkout that reserves stock under a row lock, SSLCommerz payments with signed callbacks, reviews that feed back into product ratings, and the analytics that drive the admin dashboard.
+PZAFIRA is the service layer behind a South Asian fashion storefront. It owns every piece of state and every business rule the shop depends on: the product catalogue and its colour/size variant matrix, per-user carts, SSLCommerz payments whose amount is set by the server and confirmed with the gateway before any order exists, a transactional order placement that reserves stock under row locks, reviews that feed back into product ratings, and the analytics that drive the admin dashboard.
 
 Authentication is JWT-based with email activation. Every endpoint is self-documenting through Swagger and ReDoc. The companion React client lives in [`pzafira-client`](https://github.com/AbirHasanPiash/pzafira-client).
 
@@ -33,9 +33,9 @@ Authentication is JWT-based with email activation. Every endpoint is self-docume
 
 **Accounts** — Custom email-as-username user model. Registration with emailed activation, password reset, profile management and refresh-token blacklisting on logout. Staff-only user administration.
 
-**Cart & checkout** — One cart per user, quantity merging on repeat adds, and stock validation at every write. Checkout runs inside a single transaction that locks the cart rows, validates the whole basket before creating anything, deducts variant stock, and empties the cart.
+**Cart & checkout** — One cart per user, quantity merging on repeat adds, and stock validation at every write. An order is created only after SSLCommerz confirms the payment, inside a single transaction that locks the cart and stock rows, checks the whole basket and the amount paid before creating anything, deducts variant stock and empties the cart. It happens once per transaction id, however many times the gateway calls back.
 
-**Payments** — SSLCommerz session initiation with success, failure and cancellation callbacks. The success callback is verified against the gateway's MD5 signature before an order is created.
+**Payments** — The server works out the amount from the shopper's own cart (items + 10% VAT + ৳100 delivery) and never takes it from the client. Every attempt gets a fresh transaction id. Callbacks (browser redirect and IPN) must carry a valid SSLCommerz signature, the payment is re-confirmed through SSLCommerz's validation API, and the amount and currency must match before the order is placed. A payment taken without an order (for example, stock sold out meanwhile) is logged for a refund.
 
 **Reviews & wishlist** — One review per customer per product, with `Product.average_rating` recomputed by signal on every save and delete. Wishlists are provisioned automatically on registration.
 
@@ -72,8 +72,8 @@ Each domain is a self-contained Django app owning its models, serializers, permi
 | `users` | Custom user model, activation, profile, logout, admin user management |
 | `products` | Category, brand, colour, size, product, variant, image |
 | `cart` | Cart and cart items with stock-aware writes |
-| `orders` | Order, order items, transactional checkout, confirmation email |
-| `payments` | SSLCommerz session and signed callback handling |
+| `orders` | Order, order items, pricing, order placement after payment, confirmation email |
+| `payments` | SSLCommerz sessions; signed, re-validated and idempotent callbacks (redirect and IPN) |
 | `reviews` | Ratings and comments; maintains `average_rating` |
 | `wishlist` | Saved variants, auto-created per user |
 | `shipping` | Customer address book |
@@ -94,8 +94,8 @@ Base URL: `https://pzafira-cloth-store.vercel.app`. Authenticated requests send 
 | **Catalogue** | `/products/api/{categories,brands,colors,sizes}/` · `/products/api/products/` · `/products/api/detail-products/` |
 | **Nested** | `/products/api/detail-products/{id}/{images,variants,reviews}/` |
 | **Cart** | `/cart/api/cart/` · `DELETE /cart/api/cart/clear/` · `/cart/api/cart-items/` |
-| **Orders** | `GET /orders/api/orders/` · `POST /orders/api/orders/checkout/` |
-| **Payments** | `POST /payment/api/initiate/` · `/payment/api/{success,fail,cancel}/` |
+| **Orders** | `GET /orders/api/orders/` (orders are created by the payment callbacks, never directly) |
+| **Payments** | `POST /payment/api/initiate/` · `/payment/api/{success,ipn,fail,cancel}/` (called by SSLCommerz) |
 | **Wishlist** | `/wishlist/api/wishlist/` |
 | **Shipping** | `/shipping/api/addresses/` |
 | **Analytics** (staff) | `/adminuser/api/admin-dashboard/` · `/adminuser/api/{daily,monthly}-{orders,sales}/` |
@@ -127,6 +127,8 @@ python manage.py runserver
 
 Swagger is then at http://127.0.0.1:8000/swagger/ and the Django admin at `/admin/`.
 
+**Tests** — `python manage.py test` runs the order and payment suites against PostgreSQL, the same database as production; the concurrency test needs its row locks. SSLCommerz is mocked, and callbacks are signed the way the gateway signs them.
+
 ---
 
 ## Configuration
@@ -157,7 +159,8 @@ Vercel builds `PZAFIRA/wsgi.py` with `@vercel/python` per `vercel.json` and rout
 ## Roadmap
 
 - `coupons` is scaffolded but not yet implemented — discount codes are the next feature.
-- Automated test suite; the app `tests.py` modules are still placeholders.
+- Tests for the catalogue, cart, account and review apps (orders and payments are covered).
+- Automatic refunds through the SSLCommerz refund API when a paid order cannot be placed (logged today).
 - Webhook-driven order status updates and delivery tracking.
 
 ---
